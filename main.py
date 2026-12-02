@@ -11,7 +11,8 @@ MAX_WORKERS = min(32, os.cpu_count() * 4 + 1)
 now = datetime.datetime.now()
 lock = threading.Lock()
 PROTOCOL = ["ss://", "trojan://", "vless://",
-            "vmess://", "hysteria2://", "hysteria://", "ssr://"]
+            "vmess://", "hysteria2://", "hysteria://", "ssr://",
+            "tuic://", "anytls://", "socks://", "wireguard://"]
 SUBSCRIBE = []
 URLS = [
     "https://raw.githubusercontent.com/free18/v2ray/refs/heads/main/v.txt",
@@ -339,6 +340,74 @@ def find_subscribe(url):
     print(url, count)
 
 
+# ---------------------------------------------------------------------------
+# indiavpn.github.io：每天更新，节点以 base64 形式存放在 uploads/YYYY/MM/N-YYYYMMDD.txt
+# 编号 0..4 为互不重叠的批次，必须全部抓取；另有 uploads/YYYY/MM/YYYYMMDD.json
+# （xray/sing-box 配置）可作为补充。
+# ---------------------------------------------------------------------------
+INDAVPN_REPO = "https://raw.githubusercontent.com/indiavpn/indiavpn.github.io/main"
+INDAVPN_BATCHES = range(5)   # 0..4
+
+
+def _indiavpn_fetch(url, timeout=20):
+    """抓取 URL 并尝试 base64 解码（本源普遍是 base64 编码的节点列表）"""
+    try:
+        r = session.get(url, headers=headers, timeout=timeout)
+        if r.status_code != 200 or not r.text.strip():
+            return None
+        text = r.text.strip()
+        # 已是明文节点列表则直接返回
+        if any(p in text for p in PROTOCOL):
+            return text
+        # 否则按 base64 解码（可能一次或两次）
+        for _ in range(2):
+            missing = len(text) % 4
+            if missing:
+                text += "=" * (4 - missing)
+            try:
+                text = base64.b64decode(text).decode("utf-8", "ignore")
+            except Exception:
+                return None
+            if any(p in text for p in PROTOCOL):
+                return text
+        return text if any(p in text for p in PROTOCOL) else None
+    except Exception:
+        return None
+
+
+def collect_indiavpn(file):
+    """抓取 indiavpn 最新一天的节点。
+
+    源每天更新，日期用当天；若当天尚未生成则回退到前一天。
+    返回写入的节点数。
+    """
+    total = 0
+    for days_back in range(3):
+        day = now - datetime.timedelta(days=days_back)
+        stamp = day.strftime("%Y%m%d")
+        yyyy, mm = day.strftime("%Y"), day.strftime("%m")
+        got = 0
+        for n in INDAVPN_BATCHES:
+            url = f"{INDAVPN_REPO}/uploads/{yyyy}/{mm}/{n}-{stamp}.txt"
+            text = _indiavpn_fetch(url)
+            if not text:
+                continue
+            with lock:
+                for line in text.splitlines():
+                    line = line.strip()
+                    if line and any(line.startswith(p) for p in PROTOCOL):
+                        file.write(line + "\n")
+                        got += 1
+        if got:
+            print(f"[indiavpn] {stamp} 抓到 {got} 条")
+            total += got
+            break
+        print(f"[indiavpn] {stamp} 无数据，回退前一天")
+    if total == 0:
+        print("[indiavpn] 最近 3 天均无数据")
+    return total
+
+
 def save(url, file):
     response = session.get(url=url, headers=headers)
     response.encoding = response.apparent_encoding
@@ -369,8 +438,15 @@ if __name__ == '__main__':
     # "w" 覆盖写：本轮采集的原始订阅内容
     with open("subscribe", "w", encoding="utf-8") as file:
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-            for i in URLS:
-                executor.submit(save, i, file)
+            futures = [executor.submit(save, i, file) for i in URLS]
+            # indiavpn 每天更新，单独抓取并写入同一文件
+            futures.append(executor.submit(collect_indiavpn, file))
+            # 等待全部完成后再写直连订阅，避免与线程内的写入交错
+            for f in futures:
+                try:
+                    f.result()
+                except Exception as e:
+                    print(f"采集任务异常: {e}")
 
         for i in SUBSCRIBE:
             file.write(i + "\n")

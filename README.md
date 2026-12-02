@@ -55,6 +55,16 @@ curl -O https://raw.githubusercontent.com/Zephyr236/freenode/main/proxies/US
 
 支持协议：vless / vmess / trojan / ss / ssr / hysteria / hysteria2 / tuic
 
+## 数据源
+
+除 60+ 个常规订阅源外，还接入了 **indiavpn.github.io**（每日更新）：
+
+- 节点存放在 `uploads/YYYY/MM/N-YYYYMMDD.txt`，每文件是 base64 编码的节点列表
+- 每天有 5 个编号批次（0–4），互不重叠，**全部抓取**
+- 脚本按当天日期动态计算 URL；当天未生成时自动回退前一天（最多 3 天）
+- 实测单日约 500 条，覆盖 vless / ss / vmess / trojan / anytls / socks /
+  wireguard / hysteria / hysteria2 等协议
+
 ## 手动触发
 
 自动定时已关闭。在 GitHub **Actions** 标签页选择 `Update Nodes` → **Run workflow**。

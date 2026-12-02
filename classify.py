@@ -134,6 +134,15 @@ def load_real_ips(path):
     mapping = {}
     try:
         with open(path, encoding="utf-8") as f:
+            first = f.read(1)
+            f.seek(0)
+            if first == "{":
+                # 也接受 probe_exit_ip.py 的 json 映射格式
+                data = json.load(f)
+                for k, v in data.items():
+                    if v and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(v)):
+                        mapping[k] = v
+                return mapping
             for line in f:
                 line = line.strip()
                 if not line:
@@ -159,19 +168,6 @@ def _http_get(url, timeout=8):
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
     with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as r:
         return r.read().decode("utf-8", "ignore")
-
-
-def _resolve_host(host):
-    """把域名解析为 IPv4。CIDN/中转常用域名指向，直接查域名拿不到归属地。
-
-    注意：这里只做本地 DNS 查询，不产生代理流量。
-    """
-    if re.match(r"^\d+\.\d+\.\d+\.\d+$", host):
-        return host
-    try:
-        return socket.gethostbyname(host)
-    except Exception:
-        return None
 
 
 def _lookup_one(ip):
@@ -200,6 +196,15 @@ def save_cache(cache, path=GEO_CACHE):
         json.dump(cache, f, indent=1, sort_keys=True)
 
 
+def load_probed_ips(path):
+    """读取 probe_exit_ip.py 的产出：{节点链接: 出口IP}"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
 def classify(nodes, real_ips=None, workers=16):
     """把节点按归属地分组，返回 {国家代码: [节点...]}
 
@@ -221,21 +226,9 @@ def classify(nodes, real_ips=None, workers=16):
     if real_ips:
         print(f"其中 {from_real} 个节点使用真实出口 IP 分类")
 
-    # 服务器地址可能是域名，先解析成 IPv4 再查归属地（仅本地 DNS，无代理流量）
-    todo = []
-    resolved = 0
-    for host in servers:
-        if host in cache:
-            continue
-        ip = _resolve_host(host)
-        if not ip:
-            continue
-        if ip != host:
-            resolved += 1
-        todo.append(ip)
-    todo = list(dict.fromkeys(todo))
-    print(f"共 {len(servers)} 个服务器地址，{resolved} 个域名已解析，"
-          f"其中 {len(todo)} 个需查询归属地")
+    todo = [ip for ip in servers
+            if ip not in cache and re.match(r"^\d+\.\d+\.\d+\.\d+$", ip)]
+    print(f"共 {len(servers)} 个地址，其中 {len(todo)} 个需查询归属地")
 
     if todo:
         with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -246,13 +239,12 @@ def classify(nodes, real_ips=None, workers=16):
     groups = {}
     unresolved = 0
     for host, links in servers.items():
-        ip = _resolve_host(host) or host
-        code = cache.get(ip)
+        code = cache.get(host)
         if not code:
             unresolved += 1
         groups.setdefault((code or UNKNOWN).upper(), []).extend(links)
     if unresolved:
-        print(f"仍有 {unresolved} 个地址无法确定归属地（域名解析失败或查询全部超时）")
+        print(f"仍有 {unresolved} 个地址无法确定归属地")
     groups["all"] = list(nodes)
     return groups
 
@@ -277,18 +269,40 @@ def write_proxies(groups, out_dir=PROXY_DIR):
     return counts
 
 
+def dump_unknown_nodes(nodes, real_ips, out_path):
+    """导出拿到出口 IP 失败的节点，供 probe_exit_ip.py 逐个实测"""
+    missing = [n for n in nodes if n not in real_ips]
+    with open(out_path, "w", encoding="utf-8") as f:
+        for n in missing:
+            f.write(n + "\n")
+    print(f"{len(missing)} 个节点未拿到出口 IP，已写入 {out_path}")
+    return len(missing)
+
+
 if __name__ == "__main__":
     import sys
 
+    # 只导出待探测节点：python classify.py --dump-unknown result.txt results.jsonl unknown.txt
+    if len(sys.argv) > 1 and sys.argv[1] == "--dump-unknown":
+        with open(sys.argv[2], encoding="utf-8") as f:
+            nodes = [ln.strip() for ln in f if ln.strip()]
+        real = load_real_ips(sys.argv[3]) if len(sys.argv) > 3 else {}
+        dump_unknown_nodes(nodes, real, sys.argv[4] if len(sys.argv) > 4 else "unknown.txt")
+        sys.exit(0)
+
     src = sys.argv[1] if len(sys.argv) > 1 else "result.txt"
     results_jsonl = sys.argv[2] if len(sys.argv) > 2 else ""
+    probed_json = sys.argv[3] if len(sys.argv) > 3 else ""
 
     with open(src, encoding="utf-8") as f:
         nodes = [ln.strip() for ln in f if ln.strip()]
 
     real_ips = load_real_ips(results_jsonl) if results_jsonl else {}
+    probed = load_probed_ips(probed_json) if probed_json else {}
+    real_ips.update({k: v for k, v in probed.items() if k not in real_ips})
     if real_ips:
-        print(f"从 {results_jsonl} 读取到 {len(real_ips)} 个真实出口 IP")
+        print(f"出口 IP 来源：xray-knife {len(load_real_ips(results_jsonl)) if results_jsonl else 0} 个，"
+              f"额外探测 {len(probed)} 个，合计 {len(real_ips)} 个")
 
     groups = classify(nodes, real_ips)
     counts = write_proxies(groups)

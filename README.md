@@ -31,8 +31,10 @@ curl -O https://raw.githubusercontent.com/Zephyr236/freenode/main/proxies/US
 > 服务器地址更准 —— CDN、中转、链式代理场景下两者可能不在同一个国家。
 > 取不到时才回退到链接中的服务器地址。
 >
-> 服务器地址是域名时（如 `xxx.sg7.hyhuawei.com`），会先做本地 DNS 解析再查归属地，
-> 这一步不产生代理流量。只有域名解析失败或所有归属地服务都超时的地址才归入 `ZZ`。
+> **不使用 DNS 解析兜底**：服务器地址只是入口，与真实出口可能不在同一国家。
+> 对 `--rip` 探测失败的节点，会用 xray-knife 逐个起本地代理，
+> 再经它访问 ipify / ipinfo / ifconfig.me / icanhazip / ip.sb 等站点取出口 IP。
+> 只有这些站点全部失败的节点才归入 `ZZ`。
 >
 > 归属地查询结果缓存在 `geo_cache.json`，只查新增 IP。
 

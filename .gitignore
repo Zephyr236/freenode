@@ -6,3 +6,5 @@ nodes.txt
 alive.txt
 result.txt
 results.jsonl
+unknown.txt
+probed_ips.json

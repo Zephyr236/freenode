@@ -20,6 +20,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -50,9 +51,10 @@ def _free_port(start):
 
 
 def _probe_via_socks(port, timeout=10, auth=None):
-    """经本地 SOCKS5 代理访问 IP 查询站
+    """经本地 SOCKS5 代理并发访问多个 IP 查询站，任一返回即可。
 
-    xray-knife 的本地监听会随机生成用户名/密码，必须从启动日志中解析出来。
+    并发而非串行：串行时若前几个站不可达，单节点就要耗掉几十秒。
+    xray-knife 的本地监听会随机生成用户名/密码，必须带认证。
     """
     cred = f"{auth[0]}:{auth[1]}@" if auth else ""
     proxy = f"{cred}127.0.0.1:{port}"
@@ -60,19 +62,34 @@ def _probe_via_socks(port, timeout=10, auth=None):
         "http": f"socks5h://{proxy}",
         "https": f"socks5h://{proxy}",
     })
-    opener = urllib.request.build_opener(handler)
-    for site in IP_ECHO_SITES:
+
+    result = []
+    done = threading.Event()
+
+    def query(site):
+        if done.is_set():
+            return
         try:
+            opener = urllib.request.build_opener(handler)
             with opener.open(site, timeout=timeout) as r:
                 ip = r.read(64).decode("utf-8", "ignore").strip()
                 if ip and ip.count(".") == 3:
-                    return ip
+                    result.append(ip)
+                    done.set()
         except Exception:
-            continue
-    return None
+            pass
+
+    threads = [threading.Thread(target=query, args=(site,), daemon=True) for site in IP_ECHO_SITES]
+    for t in threads:
+        t.start()
+    deadline = time.time() + timeout
+    while time.time() < deadline and not result:
+        time.sleep(0.05)
+    done.set()
+    return result[0] if result else None
 
 
-def probe_one(link, port, start_wait=3.0, timeout=10):
+def probe_one(link, port, start_wait=2.0, timeout=6):
     """为单个节点起本地代理并探测出口 IP"""
     try:
         logf = open(f"/tmp/probe_{port}.log", "w+")
@@ -104,11 +121,20 @@ def probe_one(link, port, start_wait=3.0, timeout=10):
                         break
                 except Exception:
                     pass
-            time.sleep(0.2)
+            time.sleep(0.05)   # 50ms 轮询，凭据一出现立即继续
         if proc.poll() is not None or not auth:
             return None
-        time.sleep(0.5)
-        return _probe_via_socks(port, timeout, auth)
+        # 就绪即开始：第一次探测不做额外等待；
+        # 失败只重试 2 次（每次已含并发多站 + 超时），避免死节点拖时间
+        for attempt in range(3):
+            ip = _probe_via_socks(port, timeout, auth)
+            if ip:
+                return ip
+            if proc.poll() is not None:
+                return None
+            if attempt < 2:
+                time.sleep(0.2)
+        return None
     finally:
         proc.terminate()
         try:

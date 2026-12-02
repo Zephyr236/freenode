@@ -134,29 +134,36 @@ def load_real_ips(path):
     mapping = {}
     try:
         with open(path, encoding="utf-8") as f:
-            first = f.read(1)
-            f.seek(0)
-            if first == "{":
-                # 也接受 probe_exit_ip.py 的 json 映射格式
-                data = json.load(f)
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return mapping
+
+    # 先尝试整体解析为 {"config": "ip"} 映射（probe_exit_ip.py 的 json 输出）
+    text = "\n".join(lines).strip()
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            data = json.loads(text)
+            if isinstance(data, dict) and data and not isinstance(next(iter(data.values()), None), dict):
                 for k, v in data.items():
                     if v and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(v)):
                         mapping[k] = v
                 return mapping
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    d = json.loads(line)
-                except Exception:
-                    continue
-                cfg = d.get("config") or d.get("configLink") or d.get("link")
-                ip = d.get("ip")
-                if cfg and ip and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(ip)):
-                    mapping[cfg] = ip
-    except FileNotFoundError:
-        pass
+        except Exception:
+            pass  # 不是合并 JSON，按逐行 jsonl 处理
+
+    # jsonl：每行一条记录
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        cfg = d.get("config") or d.get("configLink") or d.get("link")
+        ip = d.get("ip")
+        if cfg and ip and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(ip)):
+            mapping[cfg] = ip
     return mapping
 
 

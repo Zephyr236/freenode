@@ -7,7 +7,7 @@ on:
   #   - cron: '0 */6 * * *'   # 每 6 小时执行一次
 
 env:
-  SHARD_TOTAL: 4
+  SHARD_TOTAL: 6
 
 jobs:
   # 1) 采集节点链接，并均分为 N 份供分片检测
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - name: Setup xray-knife

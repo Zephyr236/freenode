@@ -12,7 +12,11 @@ now = datetime.datetime.now()
 lock = threading.Lock()
 PROTOCOL = ["ss://", "trojan://", "vless://",
             "vmess://", "hysteria2://", "hysteria://", "ssr://",
-            "tuic://", "anytls://", "socks://", "wireguard://"]
+            "tuic://", "anytls://", "socks://", "socks5://", "wireguard://",
+            "hy2://"]
+# http(s):// 也会出现在节点列表中（伪装成 http 代理），但绝大多数是网页链接，
+# 这里显式排除，避免把普通 URL 当成节点。
+EXCLUDE_PREFIX = ("http://", "https://")
 SUBSCRIBE = []
 URLS = [
     "https://raw.githubusercontent.com/free18/v2ray/refs/heads/main/v.txt",
@@ -75,7 +79,22 @@ URLS = [
     "https://raw.githubusercontent.com/roosterkid/openproxylist/refs/heads/main/V2RAY_BASE64.txt",
     "https://raw.githubusercontent.com/Pawdroid/Free-servers/refs/heads/main/sub",
     "https://raw.githubusercontent.com/cbusifabcap/daily_free_vpn/refs/heads/main/Z.txt",
-    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/refs/heads/main/all/configs_base64.txt"
+    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/refs/heads/main/all/configs_base64.txt",
+    "https://raw.githubusercontent.com/LalatinaHub/Mineral/master/result/nodes",
+    "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/vless",
+    "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/ss",
+    "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/All_Configs_Sub.txt",
+    "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt",
+    "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/server.txt",
+    "https://raw.githubusercontent.com/MhdiTaheri/V2rayCollector/main/sub/mix",
+    "https://raw.githubusercontent.com/youfoundamin/V2rayCollector/main/mixed_iran.txt",
+    "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt",
+    "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
+    "https://raw.githubusercontent.com/free18/v2ray/main/v.txt",
+    "https://raw.githubusercontent.com/ZywChannel/free/main/sub",
+    "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/Eternity.txt",
+    "https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_BASE64.txt",
+    "https://raw.githubusercontent.com/snakem982/proxypool/main/source/v2ray-2.txt"
 
 ]
 WEBSITE_CRAWLER_SOURCES = [
@@ -456,7 +475,9 @@ if __name__ == '__main__':
     with open("subscribe", "r", encoding="utf-8") as input_file:
         for i in input_file:
             line = i.strip()
-            if line and line not in seen and any(line.startswith(p) for p in PROTOCOL):
+            if (line and line not in seen
+                    and not line.startswith(EXCLUDE_PREFIX)
+                    and any(line.startswith(p) for p in PROTOCOL)):
                 seen.add(line)
 
     # 排序输出，使 CI 的 diff 稳定、便于人工排查

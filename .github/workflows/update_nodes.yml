@@ -48,7 +48,6 @@ jobs:
             --prescan --prescan-workers 512 --prescan-timeout 2000 \
             --check-preset global \
             -t 500 -d 5000 --timeout 8000 \
-            --max-passed 3000 \
             -o alive.txt
           echo "alive: $(wc -l < alive.txt 2>/dev/null || echo 0)"
 

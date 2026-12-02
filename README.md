@@ -24,7 +24,13 @@ proxies/
 curl -O https://raw.githubusercontent.com/Zephyr236/freenode/main/proxies/US
 ```
 
-> 分类依据是**服务器 IP 的真实归属地**，不是节点名里的国旗 emoji（机场常标错）。
+> 分类依据是**真实出口 IP 的归属地**，不是节点名里的国旗 emoji（机场常标错）。
+>
+> 出口 IP 的获取优先使用测活结果：xray-knife 的 `--rip` 会让每个节点实际发起请求，
+> 记录其访问互联网时的出口 IP（`results.jsonl` 中的 `ip` 字段），比链接里声明的
+> 服务器地址更准 —— CDN、中转、链式代理场景下两者可能不在同一个国家。
+> 取不到时才回退到链接中的服务器地址。
+>
 > 归属地查询结果缓存在 `geo_cache.json`，只查新增 IP。
 
 ## 测活流程

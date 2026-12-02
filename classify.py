@@ -122,6 +122,36 @@ def extract_server(link):
 
 
 # ---------------------------------------------------------------------------
+# 真实出口 IP：来自 xray-knife 测活结果（--rip 默认开启）
+# ---------------------------------------------------------------------------
+
+def load_real_ips(path):
+    """读取 xray-knife -x jsonl 输出，返回 {config链接: 真实出口IP}
+
+    记录形如 {"config": "...", "ip": "1.2.3.4", "location": "US", ...}。
+    真实出口 IP 比服务器 IP 更准（CDN/中转场景下两者可能不同国家）。
+    """
+    mapping = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                cfg = d.get("config") or d.get("configLink") or d.get("link")
+                ip = d.get("ip")
+                if cfg and ip and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(ip)):
+                    mapping[cfg] = ip
+    except FileNotFoundError:
+        pass
+    return mapping
+
+
+# ---------------------------------------------------------------------------
 # 归属地查询（多服务并行 + 缓存）
 # ---------------------------------------------------------------------------
 
@@ -157,14 +187,26 @@ def save_cache(cache, path=GEO_CACHE):
         json.dump(cache, f, indent=1, sort_keys=True)
 
 
-def classify(nodes, workers=16):
-    """把节点按服务器 IP 归属地分组，返回 {国家代码: [节点...]}"""
+def classify(nodes, real_ips=None, workers=16):
+    """把节点按归属地分组，返回 {国家代码: [节点...]}
+
+    优先使用测活时拿到的真实出口 IP（real_ips），
+    缺省时回退到链接里声明的服务器地址。
+    """
     cache = load_cache()
+    real_ips = real_ips or {}
     servers = {}
+    from_real = 0
     for link in nodes:
-        host, _ = extract_server(link)
+        host = real_ips.get(link)
+        if host:
+            from_real += 1
+        else:
+            host, _ = extract_server(link)
         if host:
             servers.setdefault(host, []).append(link)
+    if real_ips:
+        print(f"其中 {from_real} 个节点使用真实出口 IP 分类")
 
     todo = [ip for ip in servers if ip not in cache and re.match(r"^\d+\.\d+\.\d+\.\d+$", ip)]
     print(f"共 {len(servers)} 个服务器地址，其中 {len(todo)} 个需查询归属地")
@@ -207,10 +249,16 @@ if __name__ == "__main__":
     import sys
 
     src = sys.argv[1] if len(sys.argv) > 1 else "result.txt"
+    results_jsonl = sys.argv[2] if len(sys.argv) > 2 else ""
+
     with open(src, encoding="utf-8") as f:
         nodes = [ln.strip() for ln in f if ln.strip()]
 
-    groups = classify(nodes)
+    real_ips = load_real_ips(results_jsonl) if results_jsonl else {}
+    if real_ips:
+        print(f"从 {results_jsonl} 读取到 {len(real_ips)} 个真实出口 IP")
+
+    groups = classify(nodes, real_ips)
     counts = write_proxies(groups)
 
     print(f"\n地区分布（共 {len(counts)} 个文件）")

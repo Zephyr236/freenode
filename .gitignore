@@ -5,3 +5,4 @@ subscribe
 nodes.txt
 alive.txt
 result.txt
+results.jsonl

@@ -57,10 +57,13 @@ jobs:
         run: |
           if [ -s alive.txt ]; then
             # 全量测速：对全部存活节点测速（存活数远小于采集数，仍在时限内）
+            # 只产出 jsonl（含真实出口 IP），再由它派生纯链接列表。
+            # 注意：-x 决定 -o 文件的格式，二者不能分别指定两种格式。
             ./xray-knife http -f alive.txt \
               --speedtest --speedtest-timeout 10 \
-              -t 300 -d 8000 \
-              -o result.txt
+              -t 300 -d 8000 --rip \
+              -o results.jsonl -x jsonl
+            python derive_links.py results.jsonl result.txt
           else
             echo "没有存活节点，跳过测速"; : > result.txt
           fi
@@ -70,7 +73,7 @@ jobs:
       - name: Classify by country
         run: |
           if [ -s result.txt ]; then
-            python classify.py result.txt
+            python classify.py result.txt results.jsonl
           else
             echo "没有可用节点，跳过分类"
           fi

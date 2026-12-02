@@ -55,10 +55,10 @@ jobs:
       - name: Speedtest top candidates
         run: |
           if [ -s alive.txt ]; then
-            head -1500 alive.txt > speedtest.txt
-            ./xray-knife http -f speedtest.txt \
+            # 全量测速：对全部存活节点测速（存活数远小于采集数，仍在时限内）
+            ./xray-knife http -f alive.txt \
               --speedtest --speedtest-timeout 10 \
-              -t 300 -d 8000 --max-passed 1200 \
+              -t 300 -d 8000 \
               -o result.txt
           else
             echo "没有存活节点，跳过测速"; : > result.txt

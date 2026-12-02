@@ -16,9 +16,11 @@ proxies/
 ├── US     # 美国
 ├── JP     # 日本
 ├── HK     # 香港
-├── SG     # 新加坡
-└── ZZ     # 归属地未知
+└── SG     # 新加坡
 ```
+
+> 无法确认归属地的节点**直接丢弃**，不再输出 `ZZ`：
+> 这类节点连 5 个不同的 IP 查询站都访问不了，实际可用性极差。
 
 ```bash
 curl -O https://raw.githubusercontent.com/Zephyr236/freenode/main/proxies/US
@@ -34,7 +36,8 @@ curl -O https://raw.githubusercontent.com/Zephyr236/freenode/main/proxies/US
 > **不使用 DNS 解析兜底**：服务器地址只是入口，与真实出口可能不在同一国家。
 > 对 `--rip` 探测失败的节点，会用 xray-knife 逐个起本地代理，
 > 再经它访问 ipify / ipinfo / ifconfig.me / icanhazip / ip.sb 等站点取出口 IP。
-> 只有这些站点全部失败的节点才归入 `ZZ`。
+> 只有这些站点全部失败的节点才会被丢弃——它们连 5 个不同的 IP 查询站
+> 都访问不了，说明兼容性极差，留在池里只会影响可用率。
 >
 > 归属地查询结果缓存在 `geo_cache.json`，只查新增 IP。
 

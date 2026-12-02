@@ -243,16 +243,25 @@ def classify(nodes, real_ips=None, workers=16):
                 cache[ip] = code or UNKNOWN
         save_cache(cache)
 
+    # 无法确认归属地的节点直接丢弃：
+    # 这类节点连 5 个不同的 IP 查询站都访问不了，实际可用性极差，
+    # 保留下来只会污染代理池。
     groups = {}
-    unresolved = 0
+    dropped_links = 0
+    dropped_hosts = 0
     for host, links in servers.items():
         code = cache.get(host)
         if not code:
-            unresolved += 1
-        groups.setdefault((code or UNKNOWN).upper(), []).extend(links)
-    if unresolved:
-        print(f"仍有 {unresolved} 个地址无法确定归属地")
-    groups["all"] = list(nodes)
+            dropped_hosts += 1
+            dropped_links += len(links)
+            continue
+        groups.setdefault(code.upper(), []).extend(links)
+    if dropped_links:
+        print(f"丢弃 {dropped_links} 个节点（{dropped_hosts} 个地址无法确认归属地）")
+
+    # all 只包含最终保留的节点
+    kept = [link for links in groups.values() for link in links]
+    groups["all"] = kept
     return groups
 
 

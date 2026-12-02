@@ -8,3 +8,7 @@ result.txt
 results.jsonl
 unknown.txt
 probed_ips.json
+shard_*.txt
+alive_*.txt
+results*.jsonl
+parts/

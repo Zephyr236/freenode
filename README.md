@@ -40,10 +40,15 @@ curl -O https://raw.githubusercontent.com/Zephyr236/freenode/main/proxies/US
 
 ## 测活流程
 
-两段式，兼顾速度与流量：
+三阶段，检测按 4 个分片并行，总耗时约为单进程的 1/4，每个节点仍被完整测试：
 
-1. **连通性检测**：`--prescan` TCP 预检 + `--check-preset global` 多端点验证，不测速
-2. **全量测速**：对所有存活节点做 10 秒窗口测速，通过者按延迟排序输出
+| 阶段 | 内容 |
+|---|---|
+| collect | 抓取 60+ 源的节点，去重后均分为 4 份 |
+| check ×4 | 每份独立做「`--prescan` TCP 预检 → 多端点连通验证 → 全量测速」 |
+| merge | 合并分片结果 → 补测缺失出口 IP → 按国家分类 → 提交 |
+
+节点不重不漏：按行号取模分片，merge 阶段再次去重。
 
 支持协议：vless / vmess / trojan / ss / ssr / hysteria / hysteria2 / tuic
 

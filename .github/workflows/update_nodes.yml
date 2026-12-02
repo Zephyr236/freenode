@@ -6,82 +6,127 @@ on:
   # schedule:
   #   - cron: '0 */6 * * *'   # 每 6 小时执行一次
 
+env:
+  SHARD_TOTAL: 4
+
 jobs:
-  update:
-    timeout-minutes: 40
+  # 1) 采集节点链接，并均分为 N 份供分片检测
+  collect:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
+    timeout-minutes: 15
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: true
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-
       - name: Install dependencies
         run: pip install requests beautifulsoup4
-
       - name: Collect node links
         env:
           PYTHONUNBUFFERED: 1
         run: |
           python main.py
-          echo "collected: $(wc -l < nodes.txt) nodes"
+          python util_shard.py divide nodes.txt $SHARD_TOTAL shard_
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nodes
+          path: nodes.txt
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shards
+          path: shard_*.txt
+          retention-days: 1
 
+  # 2) 每个分片并行做「连通性检测 → 测速」
+  check:
+    needs: collect
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
       - name: Setup xray-knife
         run: |
           wget -q https://github.com/lilendian0x00/xray-knife/releases/latest/download/Xray-knife-linux-64.zip
           unzip -oq Xray-knife-linux-64.zip
           chmod +x xray-knife
-          ./xray-knife -V
-
-      # 第一段：只验证连通性，不测速。prescan 先剔除不可达端点，显著减少流量与耗时。
-      - name: Liveness check (fast, no speedtest)
+      - uses: actions/download-artifact@v4
+        with:
+          name: shards
+          path: .
+      - name: Liveness check
         run: |
-          ./xray-knife http -f nodes.txt \
-            --prescan --prescan-workers 512 --prescan-timeout 2000 \
+          S=shard_${{ matrix.shard }}.txt
+          echo "本分片 $(wc -l < $S) 个节点"
+          ./xray-knife http -f $S \
+            --prescan --prescan-workers 1024 --prescan-timeout 1500 \
             --check-preset global \
             -t 500 -d 5000 --timeout 8000 \
-            -o alive.txt
-          echo "alive: $(wc -l < alive.txt 2>/dev/null || echo 0)"
-
-      # 第二段：只对已确认存活且最快的节点测速，缩短测量窗口并限制数量。
-      - name: Speedtest top candidates
+            -o alive_${{ matrix.shard }}.txt
+          echo "alive: $(wc -l < alive_${{ matrix.shard }}.txt 2>/dev/null || echo 0)"
+      - name: Speedtest
         run: |
-          if [ -s alive.txt ]; then
-            # 全量测速：对全部存活节点测速（存活数远小于采集数，仍在时限内）
-            # 只产出 jsonl（含真实出口 IP），再由它派生纯链接列表。
-            # 注意：-x 决定 -o 文件的格式，二者不能分别指定两种格式。
-            ./xray-knife http -f alive.txt \
+          A=alive_${{ matrix.shard }}.txt
+          if [ -s $A ]; then
+            ./xray-knife http -f $A \
               --speedtest --speedtest-timeout 10 \
               -t 300 -d 8000 --rip \
-              -o results.jsonl -x jsonl
-            python derive_links.py results.jsonl result.txt
+              -o results_${{ matrix.shard }}.jsonl -x jsonl
           else
-            echo "没有存活节点，跳过测速"; : > result.txt
+            echo "本分片无存活节点"
           fi
-          echo "speedtested: $(wc -l < result.txt 2>/dev/null || echo 0)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.shard }}
+          path: |
+            results_${{ matrix.shard }}.jsonl
+            alive_${{ matrix.shard }}.txt
+          retention-days: 1
+          if-no-files-found: ignore
 
-      # 对拿不到出口 IP 的节点，逐个起本地代理实测出口 IP
-      # （xray-knife 的 --rip 固定访问 cloudflare，部分节点访问不了该站）
+  # 3) 合并各分片结果 → 补测缺失出口 IP → 分类 → 提交
+  merge:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: parts
+          merge-multiple: true
+      - name: Setup xray-knife
+        run: |
+          wget -q https://github.com/lilendian0x00/xray-knife/releases/latest/download/Xray-knife-linux-64.zip
+          unzip -oq Xray-knife-linux-64.zip
+          chmod +x xray-knife
+      - name: Merge shard results
+        run: |
+          cat parts/results_*.jsonl > results.jsonl 2>/dev/null || : > results.jsonl
+          echo "合并 $(wc -l < results.jsonl) 条测速结果"
+          python derive_links.py results.jsonl result.txt
+      # 对 --rip 未拿到出口 IP 的节点，逐个起本地代理实测
       - name: Probe missing exit IPs
         run: |
           if [ -s result.txt ]; then
             python classify.py --dump-unknown result.txt results.jsonl unknown.txt
             if [ -s unknown.txt ]; then
-              wc -l < unknown.txt
               python probe_exit_ip.py unknown.txt probed_ips.json 8 \
                 || echo "探测步骤异常，继续用已有结果分类"
             fi
           fi
-
-      # 按出口 IP 归属地分类，产出 proxies/all 与 proxies/<CC>
       - name: Classify by country
         run: |
           if [ -s result.txt ]; then
@@ -89,7 +134,6 @@ jobs:
           else
             echo "没有可用节点，跳过分类"
           fi
-
       - name: Commit changes
         run: |
           git config --local user.name 'github-actions'
@@ -98,7 +142,7 @@ jobs:
             base64 -w 0 result.txt > v2.txt
             git add v2.txt proxies geo_cache.json
             git commit -m "Update nodes $(date +'%Y-%m-%d %H:%M')" || echo "No changes to commit"
-            # 运行期间若有人推了新代码（例如修 bug），先 rebase 再重试，避免 push 被拒
+            # 运行期间若有人推了新代码，先 rebase 再重试
             for i in 1 2 3; do
               if git pull --rebase --autostash origin main && git push; then
                 echo "pushed on attempt $i"; break
@@ -106,5 +150,5 @@ jobs:
               echo "push 第 $i 次失败，重试..."; sleep 5
             done
           else
-            echo "result.txt 为空，本轮不更新 v2.txt（保留上一轮可用结果）"
+            echo "result.txt 为空，本轮不更新 v2.txt"
           fi

@@ -161,6 +161,19 @@ def _http_get(url, timeout=8):
         return r.read().decode("utf-8", "ignore")
 
 
+def _resolve_host(host):
+    """把域名解析为 IPv4。CIDN/中转常用域名指向，直接查域名拿不到归属地。
+
+    注意：这里只做本地 DNS 查询，不产生代理流量。
+    """
+    if re.match(r"^\d+\.\d+\.\d+\.\d+$", host):
+        return host
+    try:
+        return socket.gethostbyname(host)
+    except Exception:
+        return None
+
+
 def _lookup_one(ip):
     """依次尝试多个服务，返回国家代码或 None"""
     for _, tpl, extract in GEO_APIS:
@@ -208,8 +221,21 @@ def classify(nodes, real_ips=None, workers=16):
     if real_ips:
         print(f"其中 {from_real} 个节点使用真实出口 IP 分类")
 
-    todo = [ip for ip in servers if ip not in cache and re.match(r"^\d+\.\d+\.\d+\.\d+$", ip)]
-    print(f"共 {len(servers)} 个服务器地址，其中 {len(todo)} 个需查询归属地")
+    # 服务器地址可能是域名，先解析成 IPv4 再查归属地（仅本地 DNS，无代理流量）
+    todo = []
+    resolved = 0
+    for host in servers:
+        if host in cache:
+            continue
+        ip = _resolve_host(host)
+        if not ip:
+            continue
+        if ip != host:
+            resolved += 1
+        todo.append(ip)
+    todo = list(dict.fromkeys(todo))
+    print(f"共 {len(servers)} 个服务器地址，{resolved} 个域名已解析，"
+          f"其中 {len(todo)} 个需查询归属地")
 
     if todo:
         with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -218,9 +244,15 @@ def classify(nodes, real_ips=None, workers=16):
         save_cache(cache)
 
     groups = {}
+    unresolved = 0
     for host, links in servers.items():
-        code = (cache.get(host) or UNKNOWN).upper()
-        groups.setdefault(code, []).extend(links)
+        ip = _resolve_host(host) or host
+        code = cache.get(ip)
+        if not code:
+            unresolved += 1
+        groups.setdefault((code or UNKNOWN).upper(), []).extend(links)
+    if unresolved:
+        print(f"仍有 {unresolved} 个地址无法确定归属地（域名解析失败或查询全部超时）")
     groups["all"] = list(nodes)
     return groups
 

@@ -151,24 +151,25 @@ def probe_one(link, port, start_wait=2.0, timeout=6):
 def main(src, dst, workers=8):
     with open(src, encoding="utf-8") as f:
         links = [ln.strip() for ln in f if ln.strip()]
+    # 去重：同一链接只需探测一次
+    links = list(dict.fromkeys(links))
     print(f"待探测节点 {len(links)} 个，并发 {workers}")
 
     results = {}
     port_seq = [BASE_PORT]
+    port_lock = threading.Lock()
 
     def task(link):
-        # 每个线程分配独立端口
+        # 在锁内推进端口序号并绑定检查，避免并发下拿到同一端口
         with port_lock:
             port = _free_port(port_seq[0])
             port_seq[0] = port + 1
         ip = probe_one(link, port)
         if ip:
-            results[link] = ip
+            with port_lock:
+                results[link] = ip
             print(f"  OK {ip}  {link[:60]}")
         return ip
-
-    import threading
-    port_lock = threading.Lock()
 
     done = 0
     with ThreadPoolExecutor(max_workers=workers) as ex:

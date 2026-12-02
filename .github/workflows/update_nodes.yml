@@ -1,48 +1,79 @@
 name: Update Nodes
 
 on:
-  # schedule:
-  #   - cron: '0 */1 * * *'  # 每20小时执行一次
-  workflow_dispatch:  # 允许手动触发
+  schedule:
+    - cron: '0 */6 * * *'   # 每 6 小时执行一次
+  workflow_dispatch:
 
 jobs:
   update:
-    timeout-minutes: 30
+    timeout-minutes: 40
     runs-on: ubuntu-latest
-    permissions:  # 添加必要的权限
-      contents: write  # 允许写入仓库
+    permissions:
+      contents: write
 
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
-      with:
-        persist-credentials: true  # 保存认证信息
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.x'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
 
-    - name: Install dependencies
-      run: pip install requests beautifulsoup4
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
 
-    - name: Run node crawler
-      env:
-        PYTHONUNBUFFERED: 1
-      run: python main.py
+      - name: Collect node links
+        env:
+          PYTHONUNBUFFERED: 1
+        run: |
+          python main.py
+          echo "collected: $(wc -l < nodes.txt) nodes"
 
-    - name: Check node
-      run: |
-        wget https://github.com/lilendian0x00/xray-knife/releases/latest/download/Xray-knife-linux-64.zip
-        unzip -o Xray-knife-linux-64.zip
-        chmod 777 xray-knife
-        ./xray-knife http -f v2 --speedtest --sort -o result.txt -t 1000 > /dev/null
-        base64 -w 0 result.txt > v2.txt
+      - name: Setup xray-knife
+        run: |
+          wget -q https://github.com/lilendian0x00/xray-knife/releases/latest/download/Xray-knife-linux-64.zip
+          unzip -oq Xray-knife-linux-64.zip
+          chmod +x xray-knife
+          ./xray-knife -V
 
-    - name: Commit changes
-      run: |
-        git config --local user.name 'github-actions'
-        git config --local user.email 'github-actions@github.com'
-        git add v2.txt
-        git commit -m "Update nodes $(date +'%Y-%m-%d %H:%M')" || echo "No changes to commit"
-        git push
+      # 第一段：只验证连通性，不测速。prescan 先剔除不可达端点，显著减少流量与耗时。
+      - name: Liveness check (fast, no speedtest)
+        run: |
+          ./xray-knife http -f nodes.txt \
+            --prescan --prescan-workers 512 --prescan-timeout 2000 \
+            --check-preset global \
+            -t 500 -d 5000 --timeout 8000 \
+            --max-passed 3000 \
+            -o alive.txt
+          echo "alive: $(wc -l < alive.txt 2>/dev/null || echo 0)"
+
+      # 第二段：只对已确认存活且最快的节点测速，缩短测量窗口并限制数量。
+      - name: Speedtest top candidates
+        run: |
+          if [ -s alive.txt ]; then
+            head -1500 alive.txt > speedtest.txt
+            ./xray-knife http -f speedtest.txt \
+              --speedtest --speedtest-timeout 10 \
+              -t 300 -d 8000 --max-passed 1200 \
+              -o result.txt
+          else
+            echo "没有存活节点，跳过测速"; : > result.txt
+          fi
+          echo "speedtested: $(wc -l < result.txt 2>/dev/null || echo 0)"
+
+      - name: Commit changes
+        run: |
+          git config --local user.name 'github-actions'
+          git config --local user.email 'github-actions@github.com'
+          if [ -s result.txt ]; then
+            base64 -w 0 result.txt > v2.txt
+            git add v2.txt
+            git commit -m "Update nodes $(date +'%Y-%m-%d %H:%M')" || echo "No changes to commit"
+            git push
+          else
+            echo "result.txt 为空，本轮不更新 v2.txt（保留上一轮可用结果）"
+          fi

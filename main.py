@@ -349,7 +349,12 @@ def save(url, file):
 
 
 if __name__ == '__main__':
-    # print(date_format)
+    # 每次运行前清空中间文件，避免死节点跨轮次累积（原实现用 "a" 追加，只增不减）
+    for stale in ("subscribe", "nodes.txt"):
+        try:
+            os.remove(stale)
+        except FileNotFoundError:
+            pass
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         for i in WEBSITE_CRAWLER_SOURCES:
@@ -357,24 +362,30 @@ if __name__ == '__main__':
 
         for i in TELEGRAM_SUBSCRIPTION_CHANNELS:
             executor.submit(tg_crawler, i)
-            
+
         for i in DIRECT_SOURCE:
             executor.submit(find_subscribe, i)
 
-    with open("subscribe", "a", encoding="utf-8") as file:
+    # "w" 覆盖写：本轮采集的原始订阅内容
+    with open("subscribe", "w", encoding="utf-8") as file:
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
             for i in URLS:
                 executor.submit(save, i, file)
 
         for i in SUBSCRIBE:
-            file.write(i+"\n")
+            file.write(i + "\n")
 
+    # 去重后写出明文节点列表 nodes.txt（供 xray-knife 读取）
     seen = set()
-    with open("subscribe", "r", encoding="utf-8") as input, open("v2", "a", encoding="utf-8") as output:
-        for i in input:
+    with open("subscribe", "r", encoding="utf-8") as input_file:
+        for i in input_file:
             line = i.strip()
-            if any(line.startswith(p) for p in PROTOCOL):
-                if line and line not in seen:
-                    seen.add(line)
-                    output.write(line+"\n")
-    print(f"去重后共{len(seen)}")
+            if line and line not in seen and any(line.startswith(p) for p in PROTOCOL):
+                seen.add(line)
+
+    # 排序输出，使 CI 的 diff 稳定、便于人工排查
+    with open("nodes.txt", "w", encoding="utf-8") as output:
+        for line in sorted(seen):
+            output.write(line + "\n")
+
+    print(f"去重后共 {len(seen)} 个节点，已写入 nodes.txt")

@@ -66,13 +66,22 @@ jobs:
           fi
           echo "speedtested: $(wc -l < result.txt 2>/dev/null || echo 0)"
 
+      # 按服务器 IP 的真实归属地分类，产出 proxies/all 与 proxies/<CC>
+      - name: Classify by country
+        run: |
+          if [ -s result.txt ]; then
+            python classify.py result.txt
+          else
+            echo "没有可用节点，跳过分类"
+          fi
+
       - name: Commit changes
         run: |
           git config --local user.name 'github-actions'
           git config --local user.email 'github-actions@github.com'
           if [ -s result.txt ]; then
             base64 -w 0 result.txt > v2.txt
-            git add v2.txt
+            git add v2.txt proxies geo_cache.json
             git commit -m "Update nodes $(date +'%Y-%m-%d %H:%M')" || echo "No changes to commit"
             git push
           else

@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+# 中间产物
+subscribe
+nodes.txt
+alive.txt
+result.txt

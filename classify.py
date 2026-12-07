@@ -143,9 +143,13 @@ def load_real_ips(path):
     if text.startswith("{") and text.endswith("}"):
         try:
             data = json.loads(text)
-            if isinstance(data, dict) and data and not isinstance(next(iter(data.values()), None), dict):
+            # 仅当它是「节点链接 -> IP」的扁平映射时才整体使用；
+            # 单行 jsonl 记录也是 dict（键为 link/ip/...），不能误判。
+            if (isinstance(data, dict) and data
+                    and not any(k in data for k in ("link", "config", "configLink"))):
                 for k, v in data.items():
-                    if v and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(v)):
+                    if "://" in str(k) and v and re.match(
+                            r"^\d+\.\d+\.\d+\.\d+$", str(v)):
                         mapping[k] = v
                 return mapping
         except Exception:

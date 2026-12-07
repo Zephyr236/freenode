@@ -37,6 +37,46 @@ HOSTING_KEYWORDS = (
 )
 
 
+def load_real_ips(path):
+    """读取 xray-knife jsonl 中的真实出口 IP，返回 {节点链接: IP}"""
+    mapping = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return mapping
+
+    stripped = text.strip()
+    # 扁平映射格式（probe_exit_ip.py 产出）：{"节点链接": "IP"}
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            data = json.loads(stripped)
+            if isinstance(data, dict) and not any(
+                    k in data for k in ("link", "config", "configLink")):
+                for k, v in data.items():
+                    if "://" in str(k) and v and re.match(
+                            r"^\d+\.\d+\.\d+\.\d+$", str(v)):
+                        mapping[k] = v
+                return mapping
+        except Exception:
+            pass  # 不是单个 JSON 对象，按逐行 jsonl 处理
+
+    # jsonl：每行一条记录
+    for line in stripped.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        cfg = d.get("config") or d.get("configLink") or d.get("link")
+        ip = d.get("ip")
+        if cfg and ip and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(ip)):
+            mapping[cfg] = ip
+    return mapping
+
+
 def _host_of(line):
     m = re.search(r"@([^:/?#]+):\d+", line) or re.search(
         r"://(?:[^@/]*@)?([^:/?#]+):\d+", line)
@@ -176,11 +216,22 @@ def save_cache(cache, path=PURITY_CACHE):
         json.dump(cache, f, indent=1, sort_keys=True)
 
 
-def analyze(nodes, deep=True, workers=8):
-    """返回 (pure_nodes, stats)"""
+def analyze(nodes, deep=True, workers=8, real_ips=None):
+    """返回 (pure_nodes, stats)
+
+    优先使用测活时拿到的真实出口 IP（real_ips），缺失时回退节点地址。
+    """
+    real_ips = real_ips or {}
+
+    def exit_ip(line):
+        ip = real_ips.get(line)
+        if ip:
+            return ip
+        return _host_of(line)
+
     ip_set = set()
     for line in nodes:
-        h = _host_of(line)
+        h = exit_ip(line)
         if h and re.match(r"^\d+\.\d+\.\d+\.\d+$", h):
             ip_set.add(h)
 
@@ -210,7 +261,7 @@ def analyze(nodes, deep=True, workers=8):
         save_cache(cache)
 
     pure_ips = {ip for ip, r in cache.items() if r.get("pure")}
-    pure_nodes = [n for n in nodes if _host_of(n) in pure_ips]
+    pure_nodes = [n for n in nodes if exit_ip(n) in pure_ips]
 
     stats = {
         "total_ips": len(ip_set),
@@ -224,9 +275,13 @@ def analyze(nodes, deep=True, workers=8):
 if __name__ == "__main__":
     src = sys.argv[1] if len(sys.argv) > 1 else "result.txt"
     dst = sys.argv[2] if len(sys.argv) > 2 else "pure.txt"
+    results_jsonl = sys.argv[3] if len(sys.argv) > 3 else ""
     with open(src, encoding="utf-8") as f:
         nodes = [ln.strip() for ln in f if ln.strip()]
-    pure, stats = analyze(nodes)
+    real = load_real_ips(results_jsonl) if results_jsonl else {}
+    if real:
+        print(f"使用 {len(real)} 个真实出口 IP 参与纯净度检测")
+    pure, stats = analyze(nodes, real_ips=real)
     # 原子写
     tmp = dst + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

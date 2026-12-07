@@ -56,6 +56,26 @@ class TestPurity(unittest.TestCase):
         r = purity.check_ip("1.2.3.4", rec(mobile=True), deep=False)
         self.assertEqual(r["type"], "mobile")
 
+    def test_load_real_ips_formats(self):
+        import json, tempfile, os
+        p1 = tempfile.mktemp()
+        with open(p1, "w") as f:
+            json.dump({"vless://a@1.1.1.1:1#a": "8.8.8.8"}, f)
+        self.assertEqual(purity.load_real_ips(p1), {"vless://a@1.1.1.1:1#a": "8.8.8.8"})
+        # 单行 jsonl 不应被误判为扁平映射
+        p2 = tempfile.mktemp()
+        with open(p2, "w") as f:
+            f.write('{"link":"vless://a@1.1.1.1:1#a","ip":"8.8.8.8"}\n')
+        self.assertEqual(purity.load_real_ips(p2), {"vless://a@1.1.1.1:1#a": "8.8.8.8"})
+        # 多行 jsonl
+        p3 = tempfile.mktemp()
+        with open(p3, "w") as f:
+            f.write('{"link":"vless://a@1.1.1.1:1#a","ip":"8.8.8.8"}\n'
+                    '{"link":"vless://b@2.2.2.2:2#b","ip":"9.9.9.9"}\n')
+        self.assertEqual(len(purity.load_real_ips(p3)), 2)
+        for x in (p1, p2, p3):
+            os.remove(x)
+
 
 if __name__ == "__main__":
     unittest.main()

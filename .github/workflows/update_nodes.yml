@@ -138,7 +138,7 @@ jobs:
       - name: Detect high-purity exit IPs
         run: |
           if [ -s result.txt ]; then
-            python purity.py result.txt proxies/pure
+            python purity.py result.txt proxies/pure results.jsonl
           else
             echo "没有可用节点，跳过纯净度检测"
           fi

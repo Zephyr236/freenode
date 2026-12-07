@@ -82,22 +82,28 @@ def load_real_ips(path):
     return mapping
 
 
-def load_ipsum_blacklist(url=IPSUM_URL, timeout=60):
-    """下载 IPsum 黑名单，返回 IP 集合；失败时返回空集（不影响其它维度）"""
-    text = _curl(url, timeout)
-    bl = set()
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        ip = line.split()[0]
-        if ip.count(".") == 3 or ":" in ip:
-            bl.add(ip)
-    if bl:
-        print(f"[purity] 已加载 IPsum 黑名单 {len(bl)} 条")
-    else:
-        print("[purity] IPsum 黑名单下载失败，跳过黑名单过滤")
-    return bl
+def load_ipsum_blacklist(url=IPSUM_URL, timeout=60, retries=3):
+    """每次运行都重新下载最新黑名单（绝不使用过期副本）。
+
+    返回 IP 集合；全部重试失败时返回 None，调用方应据此跳过 pure 输出。
+    """
+    for attempt in range(retries):
+        text = _curl(url, timeout)
+        bl = set()
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            ip = line.split()[0]
+            if ip.count(".") == 3 or ":" in ip:
+                bl.add(ip)
+        if bl:
+            print(f"[purity] 已加载 IPsum 黑名单 {len(bl)} 条（本轮最新）")
+            return bl
+        if attempt < retries - 1:
+            time.sleep(2)
+    print("[purity] IPsum 黑名单下载失败，本轮不输出高纯净列表")
+    return None
 
 
 def _host_of(line):
@@ -274,6 +280,10 @@ def analyze(nodes, deep=True, workers=8, real_ips=None):
     cache = load_cache()
     now = time.time()
     blacklist = load_ipsum_blacklist()
+    if blacklist is None:
+        # 拿不到最新黑名单时宁可本轮不产出，也不放过可能已被拉黑的 IP
+        return [], {"total_ips": len(ip_set), "pure_ips": 0,
+                    "pure_nodes": 0, "total_nodes": len(nodes)}
     todo = sorted(ip for ip in ip_set
                   if ip not in cache or not _is_fresh(cache[ip], now))
     stale = sum(1 for ip in ip_set if ip in cache and not _is_fresh(cache[ip], now))

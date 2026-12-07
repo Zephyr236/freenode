@@ -1,0 +1,61 @@
+"""purity.py 的离线单元测试（不联网，深检函数被替换为桩）"""
+import unittest
+import purity
+
+
+def rec(**kw):
+    base = {"status": "success", "query": "1.2.3.4", "proxy": False,
+            "hosting": False, "mobile": False, "isp": "", "as": "",
+            "countryCode": "US"}
+    base.update(kw)
+    return base
+
+
+class TestPurity(unittest.TestCase):
+    def test_hosting_keyword(self):
+        self.assertTrue(purity._looks_like_hosting("DigitalOcean, LLC", "AS14061"))
+        self.assertFalse(purity._looks_like_hosting("China Telecom", "AS4134"))
+
+    def test_coarse_proxy(self):
+        r = purity.check_ip("1.2.3.4", rec(proxy=True, hosting=True), deep=False)
+        self.assertFalse(r["pure"])
+        self.assertEqual(r["risk"], 85)
+        self.assertEqual(r["type"], "datacenter")
+
+    def test_coarse_clean(self):
+        r = purity.check_ip("1.2.3.4", rec(isp="China Telecom", **{"as": "AS4134"}), deep=False)
+        self.assertEqual(r["risk"], 0)
+        self.assertTrue(r["pure"])
+        self.assertTrue(r["confirmed"])
+
+    def test_deep_flagged(self):
+        purity._ip2location = lambda ip: True
+        purity._scamalytics = lambda ip: 0
+        r = purity.check_ip("1.2.3.4", rec(), deep=True)
+        self.assertFalse(r["pure"])
+        self.assertEqual(r["risk"], 80)
+        self.assertEqual(r["type"], "proxy")
+
+    def test_deep_both_failed(self):
+        # 两个深检源都失败：不能判纯净，且标记未确认
+        purity._ip2location = lambda ip: None
+        purity._scamalytics = lambda ip: None
+        r = purity.check_ip("1.2.3.4", rec(), deep=True)
+        self.assertFalse(r["pure"])
+        self.assertFalse(r["confirmed"])
+
+    def test_deep_one_ok(self):
+        purity._ip2location = lambda ip: False
+        purity._scamalytics = lambda ip: 10
+        r = purity.check_ip("1.2.3.4", rec(), deep=True)
+        self.assertTrue(r["pure"])
+        self.assertTrue(r["confirmed"])
+        self.assertEqual(r["risk"], 10)
+
+    def test_mobile(self):
+        r = purity.check_ip("1.2.3.4", rec(mobile=True), deep=False)
+        self.assertEqual(r["type"], "mobile")
+
+
+if __name__ == "__main__":
+    unittest.main()

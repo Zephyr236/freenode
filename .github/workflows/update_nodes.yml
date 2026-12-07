@@ -134,13 +134,22 @@ jobs:
           else
             echo "没有可用节点，跳过分类"
           fi
+      # 检测出口 IP 纯净度，高纯净节点单独输出到 proxies/pure
+      - name: Detect high-purity exit IPs
+        run: |
+          if [ -s result.txt ]; then
+            python purity.py result.txt proxies/pure
+          else
+            echo "没有可用节点，跳过纯净度检测"
+          fi
+
       - name: Commit changes
         run: |
           git config --local user.name 'github-actions'
           git config --local user.email 'github-actions@github.com'
           if [ -s result.txt ]; then
             base64 -w 0 result.txt > v2.txt
-            git add v2.txt proxies geo_cache.json
+            git add v2.txt proxies geo_cache.json purity_cache.json
             git commit -m "Update nodes $(date +'%Y-%m-%d %H:%M')" || echo "No changes to commit"
             # 运行期间若有人推了新代码，先 rebase 再重试
             for i in 1 2 3; do

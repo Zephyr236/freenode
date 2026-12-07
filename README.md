@@ -41,6 +41,35 @@ curl -O https://raw.githubusercontent.com/Zephyr236/freenode/main/proxies/US
 >
 > 归属地查询结果缓存在 `geo_cache.json`，只查新增 IP。
 
+## 高纯净出口
+
+除按国家分类外，还会检测**出口 IP 纯净度**，把高纯净节点单独写入 `proxies/pure`。
+
+判定方法参考 [xykt/IPQuality](https://github.com/xykt/IPQuality) 与
+[zouchenzhen/proxy-audit](https://github.com/zouchenzhen/proxy-audit)，按成本分两层：
+
+| 层 | 来源 | 用途 |
+|---|---|---|
+| 粗筛 | `ip-api.com`（批量 100 条/请求，45 次/分） | 全部 IP 的 proxy / hosting / mobile 标记 |
+| 复核 | `ip2location.io` 的 `is_proxy`、`scamalytics.com` 的 Fraud Score | 只查粗筛通过的少数 IP |
+
+评分方式与 proxy-audit 一致，取多源最大值：
+
+```
+risk = max(ip-api 代理 85, ip-api 机房 60, ASN 机房特征 55,
+           ip2location 代理 80, scamalytics Fraud Score)
+```
+
+高纯净 = **非代理 ∧ 非机房 ∧ risk < 40**。任一复核源都查询失败时不做判定、
+不写缓存，留给下一轮重试，避免误判。
+
+```bash
+# 单独运行
+python purity.py result.txt proxies/pure
+```
+
+> 实测当前池约 6% 的出口 IP 满足高纯净（其余多为 VPS/机房出口）。
+
 ## 测活流程
 
 三阶段，检测按 6 个分片并行，每个节点仍被完整测试：

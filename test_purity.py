@@ -52,6 +52,19 @@ class TestPurity(unittest.TestCase):
         self.assertTrue(r["confirmed"])
         self.assertEqual(r["risk"], 10)
 
+    def test_ipsum_blacklist(self):
+        bl = {"1.2.3.4"}
+        r = purity.check_ip("1.2.3.4", rec(isp="China Telecom", **{"as": "AS4134"}),
+                            deep=False, blacklist=bl)
+        self.assertFalse(r["pure"])
+        self.assertGreaterEqual(r["risk"], 90)
+        self.assertIn("ipsum:blacklist", r["reasons"])
+
+        r2 = purity.check_ip("5.6.7.8", rec(isp="China Telecom", **{"as": "AS4134"}),
+                             deep=False, blacklist=bl)
+        self.assertTrue(r2["pure"])
+        self.assertNotIn("ipsum:blacklist", r2["reasons"])
+
     def test_mobile(self):
         r = purity.check_ip("1.2.3.4", rec(mobile=True), deep=False)
         self.assertEqual(r["type"], "mobile")

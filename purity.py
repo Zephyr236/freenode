@@ -27,6 +27,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 PURITY_CACHE = "purity_cache.json"
+# IPsum 黑名单（30+ 公开恶意 IP 列表的汇总，每日更新）
+IPSUM_URL = "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/1.txt"
 # 纯净度是动态的（滥用举报、名单更新、IP 重新分配），缓存必须过期重测。
 # 地理位置几乎不变，所以 geo_cache 可以长期缓存，而这里不能。
 PURITY_TTL_HOURS = float(os.environ.get("PURITY_TTL_HOURS", "6"))
@@ -78,6 +80,24 @@ def load_real_ips(path):
         if cfg and ip and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(ip)):
             mapping[cfg] = ip
     return mapping
+
+
+def load_ipsum_blacklist(url=IPSUM_URL, timeout=60):
+    """下载 IPsum 黑名单，返回 IP 集合；失败时返回空集（不影响其它维度）"""
+    text = _curl(url, timeout)
+    bl = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        ip = line.split()[0]
+        if ip.count(".") == 3 or ":" in ip:
+            bl.add(ip)
+    if bl:
+        print(f"[purity] 已加载 IPsum 黑名单 {len(bl)} 条")
+    else:
+        print("[purity] IPsum 黑名单下载失败，跳过黑名单过滤")
+    return bl
 
 
 def _host_of(line):
@@ -143,7 +163,7 @@ def _looks_like_hosting(isp, asn):
     return any(k in s for k in HOSTING_KEYWORDS)
 
 
-def check_ip(ip, rec, deep=True):
+def check_ip(ip, rec, deep=True, blacklist=None):
     """计算单个 IP 的纯净度，返回结果字典"""
     proxy = bool(rec.get("proxy"))
     hosting = bool(rec.get("hosting"))
@@ -153,6 +173,11 @@ def check_ip(ip, rec, deep=True):
 
     risk = 0
     reasons = []
+    blacklisted = bool(blacklist and ip in blacklist)
+    if blacklisted:
+        # 出现在 IPsum 黑名单：直接判为不纯净
+        risk = max(risk, 95)
+        reasons.append("ipsum:blacklist")
     if proxy:
         risk = max(risk, 85)
         reasons.append("ip-api:proxy")
@@ -190,7 +215,7 @@ def check_ip(ip, rec, deep=True):
         ip_type = "residential_or_business"
 
     level = "high" if risk >= 75 else "medium" if risk >= 40 else "low"
-    pure = (not proxy) and (not hosting) and (not ip2p) and risk < 40 and confirmed
+    pure = (not proxy) and (not hosting) and (not ip2p) and risk < 40 and confirmed and not blacklisted
     return {
         "ip": ip,
         "confirmed": confirmed,
@@ -248,6 +273,7 @@ def analyze(nodes, deep=True, workers=8, real_ips=None):
 
     cache = load_cache()
     now = time.time()
+    blacklist = load_ipsum_blacklist()
     todo = sorted(ip for ip in ip_set
                   if ip not in cache or not _is_fresh(cache[ip], now))
     stale = sum(1 for ip in ip_set if ip in cache and not _is_fresh(cache[ip], now))
@@ -264,9 +290,10 @@ def analyze(nodes, deep=True, workers=8, real_ips=None):
         results = {}
         for ip, r in recs.items():
             if ip not in cand:
-                results[ip] = check_ip(ip, r, deep=False)
+                results[ip] = check_ip(ip, r, deep=False, blacklist=blacklist)
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            for ip, res in zip(cand, ex.map(lambda i: check_ip(i, recs[i], deep=deep), cand)):
+            for ip, res in zip(cand, ex.map(
+                    lambda i: check_ip(i, recs[i], deep=deep, blacklist=blacklist), cand)):
                 results[ip] = res
 
         # 深检未完成的 IP 不写入缓存，下一轮重试
@@ -277,7 +304,7 @@ def analyze(nodes, deep=True, workers=8, real_ips=None):
         save_cache(cache)
 
     pure_ips = {ip for ip, r in cache.items()
-                if r.get("pure") and _is_fresh(r, now)}
+                if r.get("pure") and _is_fresh(r, now) and ip not in blacklist}
     pure_nodes = [n for n in nodes if exit_ip(n) in pure_ips]
 
     stats = {

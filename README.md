@@ -68,6 +68,10 @@ risk = max(ip-api 代理 85, ip-api 机房 60, ASN 机房特征 55,
 python purity.py result.txt proxies/pure
 ```
 
+> **缓存有有效期**：地理位置几乎不变，可以长期缓存；但纯净度会随滥用举报、
+> 名单更新、IP 重新分配而变化，所以 `purity_cache.json` 默认 **6 小时过期**，
+> 过期后重新检测（`PURITY_TTL_HOURS` 环境变量可调）。
+>
 > 优先使用测活时探到的**真实出口 IP**（`results.jsonl`）参与检测，缺失时回退节点地址。
 > 实测当前池约 6% 的出口 IP 满足高纯净（其余多为 VPS/机房出口）。
 

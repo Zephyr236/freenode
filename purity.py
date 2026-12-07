@@ -27,6 +27,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 PURITY_CACHE = "purity_cache.json"
+# 纯净度是动态的（滥用举报、名单更新、IP 重新分配），缓存必须过期重测。
+# 地理位置几乎不变，所以 geo_cache 可以长期缓存，而这里不能。
+PURITY_TTL_HOURS = float(os.environ.get("PURITY_TTL_HOURS", "6"))
 
 # 机房/云厂商 ASN 关键词，用于在 ip-api 未标记时补充判定
 HOSTING_KEYWORDS = (
@@ -203,6 +206,14 @@ def check_ip(ip, rec, deep=True):
     }
 
 
+def _is_fresh(entry, now=None):
+    """缓存是否在 TTL 内；缺少时间戳的旧格式视为过期"""
+    ts = entry.get("checked_at") if isinstance(entry, dict) else None
+    if not isinstance(ts, (int, float)):
+        return False
+    return (now or time.time()) - ts < PURITY_TTL_HOURS * 3600
+
+
 def load_cache(path=PURITY_CACHE):
     try:
         with open(path, encoding="utf-8") as f:
@@ -236,8 +247,12 @@ def analyze(nodes, deep=True, workers=8, real_ips=None):
             ip_set.add(h)
 
     cache = load_cache()
-    todo = sorted(ip for ip in ip_set if ip not in cache)
-    print(f"共 {len(ip_set)} 个出口 IP，其中 {len(todo)} 个需检测")
+    now = time.time()
+    todo = sorted(ip for ip in ip_set
+                  if ip not in cache or not _is_fresh(cache[ip], now))
+    stale = sum(1 for ip in ip_set if ip in cache and not _is_fresh(cache[ip], now))
+    print(f"共 {len(ip_set)} 个出口 IP，{len(todo)} 个需检测"
+          f"（其中 {stale} 个缓存已超过 {PURITY_TTL_HOURS:g}h）")
 
     if todo:
         recs = _ipapi_batch(todo)
@@ -257,10 +272,12 @@ def analyze(nodes, deep=True, workers=8, real_ips=None):
         # 深检未完成的 IP 不写入缓存，下一轮重试
         for ip, res in results.items():
             if res.get("confirmed", True):
+                res["checked_at"] = int(now)
                 cache[ip] = res
         save_cache(cache)
 
-    pure_ips = {ip for ip, r in cache.items() if r.get("pure")}
+    pure_ips = {ip for ip, r in cache.items()
+                if r.get("pure") and _is_fresh(r, now)}
     pure_nodes = [n for n in nodes if exit_ip(n) in pure_ips]
 
     stats = {

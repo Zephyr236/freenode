@@ -56,6 +56,16 @@ class TestPurity(unittest.TestCase):
         r = purity.check_ip("1.2.3.4", rec(mobile=True), deep=False)
         self.assertEqual(r["type"], "mobile")
 
+    def test_cache_ttl(self):
+        import time
+        now = time.time()
+        fresh = {"pure": True, "checked_at": int(now - 60)}
+        stale = {"pure": True, "checked_at": int(now - purity.PURITY_TTL_HOURS * 3600 - 60)}
+        legacy = {"pure": True}  # 无时间戳
+        self.assertTrue(purity._is_fresh(fresh, now))
+        self.assertFalse(purity._is_fresh(stale, now))
+        self.assertFalse(purity._is_fresh(legacy, now))
+
     def test_load_real_ips_formats(self):
         import json, tempfile, os
         p1 = tempfile.mktemp()
